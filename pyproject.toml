@@ -1,0 +1,11 @@
+# Only for the action's own tests and lint: the action installs TrailsBI from PyPI.
+[tool.ruff]
+line-length = 110
+target-version = "py39"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "PL", "RUF", "FURB"]
+ignore = ["PLR2004", "PLR0912", "PLR0915"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

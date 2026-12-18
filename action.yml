@@ -1,0 +1,96 @@
+name: TrailsBI Diff
+description: Comment on pull requests with what a Power BI (PBIP) change breaks, and fail the check when it breaks something.
+author: TrailsBI
+branding:
+  icon: git-pull-request
+  color: green
+
+inputs:
+  path:
+    description: The project's folder in the repository, or a folder with several projects (such as a workspace's Git folder). Default the whole repository.
+    default: "."
+  fail-on:
+    description: When to fail the check, as for trailsbi diff --fail-on, such as new-broken or new-broken,new-error,readiness-drop:5. Empty never fails.
+    default: new-broken
+  comment:
+    description: Post the impact as a comment on the pull request, and update that comment on each push.
+    default: "true"
+  upload:
+    description: Keep the Diff page (HTML), the Markdown and the JSON as an artifact of the run.
+    default: "true"
+  base:
+    description: The commit to compare with. Default the pull request's base.
+    default: ${{ github.event.pull_request.base.sha }}
+  version:
+    description: Which TrailsBI to install, such as 1.9.3 or >=1.9.3,<2.
+    default: ">=1.9.3"
+  python-version:
+    description: The Python to set up. Empty uses the Python already on the runner.
+    default: "3.12"
+  token:
+    description: The token that posts the comment. It needs pull-requests write.
+    default: ${{ github.token }}
+
+outputs:
+  exit-code:
+    description: trailsbi diff's exit code. 0 all well, 3 a fail-on condition was met, 1 or 2 it couldn't run.
+    value: ${{ steps.diff.outputs.exit-code }}
+  broken:
+    description: How many things this change breaks.
+    value: ${{ steps.diff.outputs.broken }}
+  folder:
+    description: The folder with impact.html, impact.md and impact.json.
+    value: ${{ steps.diff.outputs.folder }}
+
+runs:
+  using: composite
+  steps:
+    - if: inputs.python-version != ''
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install TrailsBI
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        if [[ "$VERSION" =~ ^[0-9] ]]; then VERSION="==$VERSION"; fi
+        python -m pip install --quiet --disable-pip-version-check "trailsbi$VERSION"
+        python -m trailsbi --version
+
+    - name: Compare with the base
+      id: diff
+      shell: bash
+      env:
+        BASE: ${{ inputs.base }}
+        PROJECT: ${{ inputs.path }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        TRAILSBI_HISTORY: "off"
+      run: python "$GITHUB_ACTION_PATH/run.py"
+
+    - if: inputs.comment == 'true' && github.event.pull_request.number
+      name: Comment on the pull request
+      shell: bash
+      env:
+        TOKEN: ${{ inputs.token }}
+        PR: ${{ github.event.pull_request.number }}
+        BASE_NAME: ${{ github.event.pull_request.base.ref }}
+        PROJECT: ${{ inputs.path }}
+        FOLDER: ${{ steps.diff.outputs.folder }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        UPLOAD: ${{ inputs.upload }}
+      run: python "$GITHUB_ACTION_PATH/comment.py"
+
+    - if: inputs.upload == 'true' && steps.diff.outputs.folder != ''
+      uses: actions/upload-artifact@v4
+      with:
+        name: trailsbi-diff${{ steps.diff.outputs.suffix }}
+        path: ${{ steps.diff.outputs.folder }}/impact.*
+        if-no-files-found: ignore
+
+    - name: Pass or fail
+      shell: bash
+      env:
+        CODE: ${{ steps.diff.outputs.exit-code }}
+      run: exit "${CODE:-1}"
